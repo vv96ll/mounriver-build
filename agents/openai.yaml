@@ -1,0 +1,4 @@
+interface:
+  display_name: "MounRiver Build"
+  short_description: "Build MounRiver Studio 2 embedded projects"
+  default_prompt: "Use $mounriver-build to build this MounRiver Studio project from the command line."
