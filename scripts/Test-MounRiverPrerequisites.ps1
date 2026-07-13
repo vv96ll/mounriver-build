@@ -5,6 +5,8 @@ param(
 
     [string]$Makefile,
 
+    [string]$ToolchainPath,
+
     [ValidateSet("Auto", "Any", "RiscV", "Arm", "None")]
     [string]$RequiredToolchain = "Auto",
 
@@ -14,6 +16,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "MounRiverBuild.Common.ps1")
 
 function New-CheckResult {
     param(
@@ -64,23 +67,11 @@ function Test-Directory {
 function Find-ProjectMakefile {
     param([string]$Root)
 
-    if (-not $Root -or -not (Test-Path -LiteralPath $Root)) {
+    try {
+        return Resolve-MounRiverMakefile -ProjectPath $Root -Makefile $Makefile
+    } catch {
         return $null
     }
-
-    $item = Get-Item -LiteralPath $Root
-    $searchRoot = if ($item.PSIsContainer) { $item.FullName } else { $item.Directory.FullName }
-    $preferred = Join-Path $searchRoot "obj\makefile"
-    if (Test-Path -LiteralPath $preferred -PathType Leaf) {
-        return (Resolve-Path -LiteralPath $preferred).Path
-    }
-
-    $found = Get-ChildItem -LiteralPath $searchRoot -Recurse -File -Filter "Makefile" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($found) {
-        return $found.FullName
-    }
-
-    return $null
 }
 
 function Resolve-RequiredToolchain {
@@ -129,32 +120,34 @@ $results.Add((Test-Directory -Name "MounRiver win32 resources" -Path $resourcesR
 $results.Add((Test-Executable -Name "MounRiver IDE launcher" -Path (Join-Path $IdeRoot "bin\mounriver-studio 2.cmd") -Required $false))
 $results.Add((Test-Executable -Name "MounRiver make.exe" -Path (Join-Path $resourcesRoot "others\Build_Tools\Make\bin\make.exe")))
 
-$riscvCompilerPaths = @(
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC\bin\riscv-none-embed-gcc.exe"),
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC12\bin\riscv-none-embed-gcc.exe"),
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC15\bin\riscv-none-embed-gcc.exe"),
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC\bin\riscv-wch-elf-gcc.exe"),
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC12\bin\riscv-wch-elf-gcc.exe"),
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC15\bin\riscv32-wch-elf-gcc.exe")
-)
-$armCompilerPaths = @(
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\arm-none-eabi-gcc\bin\arm-none-eabi-gcc.exe")
-)
-
 $required = Resolve-RequiredToolchain -Requested $RequiredToolchain -ProjectPath $ProjectPath -Makefile $Makefile
-$riscvFound = $riscvCompilerPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-$armFound = $armCompilerPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-
-if ($required -in @("RiscV", "Any")) {
-    $results.Add((New-CheckResult -Name "RISC-V GCC" -Passed ([bool]$riscvFound -or $required -eq "Any") -Message $(if ($riscvFound) { "Found" } elseif ($required -eq "Any") { "No RISC-V compiler found; ARM may still satisfy this build" } else { "Missing required RISC-V compiler" }) -Path $(if ($riscvFound) { $riscvFound } else { $riscvCompilerPaths[0] })))
-}
-
-if ($required -in @("Arm", "Any")) {
-    $results.Add((New-CheckResult -Name "ARM GCC" -Passed ([bool]$armFound -or $required -eq "Any") -Message $(if ($armFound) { "Found" } elseif ($required -eq "Any") { "No ARM compiler found; RISC-V may still satisfy this build" } else { "Missing required ARM compiler" }) -Path $(if ($armFound) { $armFound } else { $armCompilerPaths[0] })))
-}
-
-if ($required -eq "Any" -and -not ($riscvFound -or $armFound)) {
-    $results.Add((New-CheckResult -Name "Any WCH GCC" -Passed $false -Message "Missing both RISC-V and ARM compilers" -Path $resourcesRoot))
+$detectedMakefile = if ($ProjectPath) { Find-ProjectMakefile -Root $ProjectPath } else { $null }
+if ($required -ne "None" -and $detectedMakefile) {
+    try {
+        $toolchain = Resolve-MounRiverToolchain -ResourcesRoot $resourcesRoot -Makefile $detectedMakefile -ToolchainPath $ToolchainPath
+        $compiler = if ($toolchain.path) {
+            Get-ChildItem -LiteralPath $toolchain.path -File -Filter "*gcc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+        } else {
+            $null
+        }
+        $familyMatches = $required -in @("Any", $toolchain.family) -or $toolchain.family -eq "Explicit"
+        $passed = [bool]$compiler -and $familyMatches
+        $message = if (-not $familyMatches) { "Selected toolchain does not match required family $required" } elseif ($compiler) { "Found $($toolchain.label)" } else { "No GCC executable found in selected toolchain" }
+        $results.Add((New-CheckResult -Name "Selected WCH GCC" -Passed $passed -Message $message -Path $(if ($compiler) { $compiler.FullName } elseif ($toolchain.path) { $toolchain.path } else { $resourcesRoot })))
+    } catch {
+        $results.Add((New-CheckResult -Name "Selected WCH GCC" -Passed $false -Message $_.Exception.Message -Path $resourcesRoot))
+    }
+} elseif ($required -ne "None") {
+    $fallbackPaths = @(
+        (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC\bin"),
+        (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC12\bin"),
+        (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC15\bin"),
+        (Join-Path $resourcesRoot "components\WCH\Toolchain\arm-none-eabi-gcc\bin")
+    )
+    $fallbackCompiler = $fallbackPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Container } | ForEach-Object {
+        Get-ChildItem -LiteralPath $_ -File -Filter "*gcc.exe" -ErrorAction SilentlyContinue
+    } | Select-Object -First 1
+    $results.Add((New-CheckResult -Name "Any WCH GCC" -Passed ([bool]$fallbackCompiler) -Message $(if ($fallbackCompiler) { "Found" } else { "No WCH GCC executable found" }) -Path $(if ($fallbackCompiler) { $fallbackCompiler.FullName } else { $resourcesRoot })))
 }
 
 $openOcdPath = Join-Path $resourcesRoot "components\WCH\OpenOCD\OpenOCD\bin\openocd.exe"
@@ -164,8 +157,12 @@ if ($ProjectPath) {
     if (Test-Path -LiteralPath $ProjectPath) {
         $resolvedProject = (Resolve-Path -LiteralPath $ProjectPath).Path
         $results.Add((New-CheckResult -Name "Project path" -Passed $true -Message "Found" -Path $resolvedProject))
-        $detectedMakefile = if ($Makefile) { $Makefile } else { Find-ProjectMakefile -Root $resolvedProject }
-        $results.Add((New-CheckResult -Name "Project Makefile" -Passed ([bool]$detectedMakefile -and (Test-Path -LiteralPath $detectedMakefile -PathType Leaf)) -Message $(if ($detectedMakefile -and (Test-Path -LiteralPath $detectedMakefile -PathType Leaf)) { "Found" } else { "No generated Makefile found; open/build/export the project in MounRiver Studio 2 first" }) -Path $(if ($detectedMakefile) { $detectedMakefile } else { $resolvedProject })))
+        try {
+            $projectMakefile = Resolve-MounRiverMakefile -ProjectPath $resolvedProject -Makefile $Makefile
+            $results.Add((New-CheckResult -Name "Project Makefile" -Passed ([bool]$projectMakefile) -Message $(if ($projectMakefile) { "Found" } else { "No generated Makefile found; open/build the project in MounRiver Studio 2 first" }) -Path $(if ($projectMakefile) { $projectMakefile } else { $resolvedProject })))
+        } catch {
+            $results.Add((New-CheckResult -Name "Project Makefile" -Passed $false -Message $_.Exception.Message -Path $resolvedProject))
+        }
     } else {
         $results.Add((New-CheckResult -Name "Project path" -Passed $false -Message "Path not found" -Path $ProjectPath))
     }

@@ -2,7 +2,7 @@
 
 Codex skill for building and diagnosing WCH MounRiver Studio 2 firmware projects on Windows.
 
-Use this skill when working with MounRiver Studio 2 projects that contain `.wvproj`, `.mrs-workspace`, generated Makefiles, CH32/CH57x/CH58x/CH59x firmware, or WCH RISC-V / ARM GCC toolchains.
+Use this skill for MounRiver Studio 2 projects that contain `.wvproj`, `.mrs-workspace`, generated Makefiles such as `obj\makefile`, or WCH RISC-V / ARM GCC toolchains.
 
 ## Contents
 
@@ -11,9 +11,12 @@ mounriver-build/
 ├── SKILL.md
 ├── agents/
 │   └── openai.yaml
-└── scripts/
-    ├── Invoke-MounRiverBuild.ps1
-    └── Test-MounRiverPrerequisites.ps1
+├── scripts/
+│   ├── MounRiverBuild.Common.ps1
+│   ├── Invoke-MounRiverBuild.ps1
+│   └── Test-MounRiverPrerequisites.ps1
+└── tests/
+    └── Test-MounRiverBuild.ps1
 ```
 
 ## Install
@@ -80,6 +83,14 @@ Specify a generated Makefile explicitly:
 & "$env:USERPROFILE\.codex\skills\mounriver-build\scripts\Invoke-MounRiverBuild.ps1" -ProjectPath "C:\path\to\project" -Makefile "C:\path\to\project\obj\makefile"
 ```
 
+Automatic discovery prefers the nearest `obj\makefile`. If several recursive candidates exist, the script stops and asks you to select one with `-Makefile`.
+
+The toolchain is selected from the nearest `.wvproj` metadata when possible. Override it with an exact toolchain `bin` directory when needed:
+
+```powershell
+& "$env:USERPROFILE\.codex\skills\mounriver-build\scripts\Invoke-MounRiverBuild.ps1" -ProjectPath "C:\path\to\project" -ToolchainPath "C:\MounRiver\MounRiver_Studio2\resources\app\resources\win32\components\WCH\Toolchain\RISC-V Embedded GCC12\bin"
+```
+
 Clean or rebuild:
 
 ```powershell
@@ -93,7 +104,7 @@ Use parallel jobs:
 & "$env:USERPROFILE\.codex\skills\mounriver-build\scripts\Invoke-MounRiverBuild.ps1" -ProjectPath "C:\path\to\project" -Jobs 8
 ```
 
-The build script automatically runs the prerequisite check first. Use `-SkipPrerequisiteCheck` only when you intentionally want to bypass it.
+The build script automatically runs the prerequisite check first. Use `-SkipPrerequisiteCheck` only when you intentionally want to bypass it. Successful builds report only firmware artifacts created or updated by that invocation, so stale outputs are not presented as current results.
 
 ## Common Failure Cases
 
@@ -103,7 +114,7 @@ If `make.exe` is missing, verify the IDE root or pass `-IdeRoot`.
 
 If GCC is missing, run the prerequisite check without `-Quiet` and confirm the expected WCH toolchain directory exists under `resources\app\resources\win32`.
 
-If a generated Makefile reports only one object as up to date, pass the aggregate target explicitly:
+Build and rebuild default to the aggregate `all` target. If you pass other make arguments and still need the aggregate target, include `all` explicitly:
 
 ```powershell
 & "$env:USERPROFILE\.codex\skills\mounriver-build\scripts\Invoke-MounRiverBuild.ps1" -ProjectPath "C:\path\to\project" -ExtraMakeArgs all

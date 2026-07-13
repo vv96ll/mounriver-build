@@ -11,6 +11,8 @@ param(
 
     [string]$Makefile,
 
+    [string]$ToolchainPath,
+
     [string[]]$ExtraMakeArgs = @(),
 
     [switch]$SkipPrerequisiteCheck,
@@ -19,47 +21,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "MounRiverBuild.Common.ps1")
 
-function Resolve-ExistingPath {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) {
-        throw "Path not found: $Path"
-    }
-    return (Resolve-Path -LiteralPath $Path).Path
-}
-
-function Find-UpwardFile {
-    param(
-        [string]$Start,
-        [string]$Name
-    )
-    $item = Get-Item -LiteralPath $Start
-    $dir = if ($item.PSIsContainer) { $item.FullName } else { $item.Directory.FullName }
-
-    while ($dir) {
-        $candidate = Join-Path $dir $Name
-        if (Test-Path -LiteralPath $candidate) {
-            return (Resolve-Path -LiteralPath $candidate).Path
-        }
-        $parent = Split-Path -Parent $dir
-        if ($parent -eq $dir) { break }
-        $dir = $parent
-    }
-    return $null
-}
-
-function Find-FirstProjectMarker {
-    param([string]$Root)
-    $patterns = @("*.wvproj", "*.mrs-workspace", "CMakeLists.txt")
-    foreach ($pattern in $patterns) {
-        $found = Get-ChildItem -LiteralPath $Root -Recurse -File -Filter $pattern -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($found) { return $found.FullName }
-    }
-    return $null
-}
-
-$resolvedProjectPath = Resolve-ExistingPath $ProjectPath
-$resolvedIdeRoot = Resolve-ExistingPath $IdeRoot
+$resolvedProjectPath = Resolve-MounRiverExistingPath -Path $ProjectPath
+$resolvedIdeRoot = Resolve-MounRiverExistingPath -Path $IdeRoot
 $resourcesRoot = Join-Path $resolvedIdeRoot "resources\app\resources\win32"
 $makeExe = Join-Path $resourcesRoot "others\Build_Tools\Make\bin\make.exe"
 
@@ -74,6 +39,9 @@ if (-not $SkipPrerequisiteCheck) {
         if ($Makefile) {
             $preflightArgs.Makefile = $Makefile
         }
+        if ($ToolchainPath) {
+            $preflightArgs.ToolchainPath = $ToolchainPath
+        }
         & $preflightScript @preflightArgs
         if ($LASTEXITCODE -ne 0) {
             throw "MounRiver prerequisite check failed. Run `"$preflightScript`" -IdeRoot `"$resolvedIdeRoot`" -ProjectPath `"$resolvedProjectPath`" for details."
@@ -85,38 +53,30 @@ if (-not (Test-Path -LiteralPath $makeExe)) {
     throw "MounRiver make.exe not found at $makeExe"
 }
 
-$toolPaths = @(
-    (Join-Path $resourcesRoot "others\Build_Tools\Make\bin"),
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC\bin"),
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC12\bin"),
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\RISC-V Embedded GCC15\bin"),
-    (Join-Path $resourcesRoot "components\WCH\Toolchain\arm-none-eabi-gcc\bin"),
-    (Join-Path $resourcesRoot "components\WCH\OpenOCD\OpenOCD\bin")
-) | Where-Object { Test-Path -LiteralPath $_ }
-
-$env:PATH = (($toolPaths + ($env:PATH -split [IO.Path]::PathSeparator)) -join [IO.Path]::PathSeparator)
-
-if ($Makefile) {
-    $makefilePath = Resolve-ExistingPath $Makefile
-} else {
-    $makefilePath = Find-UpwardFile -Start $resolvedProjectPath -Name "Makefile"
-    if (-not $makefilePath) {
-        $item = Get-Item -LiteralPath $resolvedProjectPath
-        $searchRoot = if ($item.PSIsContainer) { $item.FullName } else { $item.Directory.FullName }
-        $makefile = Get-ChildItem -LiteralPath $searchRoot -Recurse -File -Filter "Makefile" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($makefile) { $makefilePath = $makefile.FullName }
-    }
-}
+$makefilePath = Resolve-MounRiverMakefile -ProjectPath $resolvedProjectPath -Makefile $Makefile
 
 if (-not $makefilePath) {
-    $marker = Find-FirstProjectMarker -Root (if ((Get-Item -LiteralPath $resolvedProjectPath).PSIsContainer) { $resolvedProjectPath } else { (Get-Item -LiteralPath $resolvedProjectPath).Directory.FullName })
-    if ($marker) {
-        throw "No Makefile found. Project marker exists at $marker. Generate/export build files in MounRiver Studio 2 first, then rerun this script."
-    }
-    throw "No Makefile, .wvproj, .mrs-workspace, or CMakeLists.txt found under $resolvedProjectPath"
+    throw "No generated Makefile found under $resolvedProjectPath. Open/build the .wvproj or .mrs-workspace project in MounRiver Studio 2 first."
 }
 
 $buildDir = Split-Path -Parent $makefilePath
+$toolchain = Resolve-MounRiverToolchain -ResourcesRoot $resourcesRoot -Makefile $makefilePath -ToolchainPath $ToolchainPath
+if (-not $toolchain.path) {
+    throw "No matching MounRiver Studio 2 toolchain found for $($toolchain.family). Pass -ToolchainPath explicitly."
+}
+
+$toolPaths = @(
+    (Join-Path $resourcesRoot "others\Build_Tools\Make\bin"),
+    $toolchain.path,
+    (Join-Path $resourcesRoot "components\WCH\OpenOCD\OpenOCD\bin")
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) }
+$env:PATH = (($toolPaths + ($env:PATH -split [IO.Path]::PathSeparator)) | Select-Object -Unique) -join [IO.Path]::PathSeparator
+
+$artifactBefore = @{}
+Get-ChildItem -LiteralPath $buildDir -Recurse -File -Include *.elf,*.hex,*.bin,*.map -ErrorAction SilentlyContinue | ForEach-Object {
+    $artifactBefore[$_.FullName] = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)"
+}
+
 $makeArgs = @("-f", $makefilePath)
 if ($Jobs -gt 0) {
     $makeArgs += "-j$Jobs"
@@ -140,7 +100,8 @@ if ($Target -eq "clean") {
     } finally {
         Pop-Location
     }
-} elseif ($ExtraMakeArgs.Count -eq 0) {
+}
+if ($Target -ne "clean" -and $ExtraMakeArgs.Count -eq 0) {
     $makeArgs += "all"
 }
 $makeArgs += $ExtraMakeArgs
@@ -151,8 +112,8 @@ if ($VerboseOutput) {
     Write-Host "make.exe: $makeExe"
     Write-Host "PATH entries:"
     $toolPaths | ForEach-Object { Write-Host "  $_" }
-    Write-Host "Command: `"$makeExe`" $($makeArgs -join ' ')"
 }
+Write-Host "Command: `"$makeExe`" $($makeArgs -join ' ')"
 
 Push-Location $buildDir
 try {
@@ -162,14 +123,22 @@ try {
     Pop-Location
 }
 
-$artifacts = Get-ChildItem -LiteralPath $buildDir -Recurse -File -Include *.elf,*.hex,*.bin,*.map -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 20 FullName, Length, LastWriteTime
+$artifacts = if ($exitCode -eq 0 -and $Target -ne "clean") {
+    Get-ChildItem -LiteralPath $buildDir -Recurse -File -Include *.elf,*.hex,*.bin,*.map -ErrorAction SilentlyContinue |
+        Where-Object {
+            $currentState = "$($_.Length)|$($_.LastWriteTimeUtc.Ticks)"
+            -not $artifactBefore.ContainsKey($_.FullName) -or $artifactBefore[$_.FullName] -ne $currentState
+        } |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 20 FullName, Length, LastWriteTime
+}
 
 if ($artifacts) {
     Write-Host ""
     Write-Host "Artifacts:"
     $artifacts | Format-Table -AutoSize
+} elseif ($exitCode -eq 0 -and $Target -ne "clean") {
+    Write-Host "No new or updated firmware artifacts were detected."
 }
 
 exit $exitCode
