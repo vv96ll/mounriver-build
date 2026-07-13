@@ -114,7 +114,7 @@ If `make.exe` is missing, verify the IDE root or pass `-IdeRoot`.
 
 If GCC is missing, run the prerequisite check without `-Quiet` and confirm the expected WCH toolchain directory exists under `resources\app\resources\win32`.
 
-Build and rebuild default to the aggregate `all` target. If you pass other make arguments and still need the aggregate target, include `all` explicitly:
+Build and rebuild default to the aggregate `all` target. Make options and variable assignments such as `V=1` preserve that default; passing an explicit make target replaces it:
 
 ```powershell
 & "$env:USERPROFILE\.codex\skills\mounriver-build\scripts\Invoke-MounRiverBuild.ps1" -ProjectPath "C:\path\to\project" -ExtraMakeArgs all

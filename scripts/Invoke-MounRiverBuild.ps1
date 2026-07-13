@@ -101,7 +101,10 @@ if ($Target -eq "clean") {
         Pop-Location
     }
 }
-if ($Target -ne "clean" -and $ExtraMakeArgs.Count -eq 0) {
+$hasExplicitMakeTarget = @($ExtraMakeArgs | Where-Object {
+    $_ -notmatch '^-' -and $_ -notmatch '^[A-Za-z_][A-Za-z0-9_]*[?:+!]?='
+}).Count -gt 0
+if ($Target -ne "clean" -and -not $hasExplicitMakeTarget) {
     $makeArgs += "all"
 }
 $makeArgs += $ExtraMakeArgs

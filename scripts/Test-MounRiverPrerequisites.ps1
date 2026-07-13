@@ -125,15 +125,11 @@ $detectedMakefile = if ($ProjectPath) { Find-ProjectMakefile -Root $ProjectPath 
 if ($required -ne "None" -and $detectedMakefile) {
     try {
         $toolchain = Resolve-MounRiverToolchain -ResourcesRoot $resourcesRoot -Makefile $detectedMakefile -ToolchainPath $ToolchainPath
-        $compiler = if ($toolchain.path) {
-            Get-ChildItem -LiteralPath $toolchain.path -File -Filter "*gcc.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-        } else {
-            $null
-        }
+        $compiler = $toolchain.compilerPath
         $familyMatches = $required -in @("Any", $toolchain.family) -or $toolchain.family -eq "Explicit"
         $passed = [bool]$compiler -and $familyMatches
         $message = if (-not $familyMatches) { "Selected toolchain does not match required family $required" } elseif ($compiler) { "Found $($toolchain.label)" } else { "No GCC executable found in selected toolchain" }
-        $results.Add((New-CheckResult -Name "Selected WCH GCC" -Passed $passed -Message $message -Path $(if ($compiler) { $compiler.FullName } elseif ($toolchain.path) { $toolchain.path } else { $resourcesRoot })))
+        $results.Add((New-CheckResult -Name "Selected WCH GCC" -Passed $passed -Message $message -Path $(if ($compiler) { $compiler } elseif ($toolchain.path) { $toolchain.path } else { $resourcesRoot })))
     } catch {
         $results.Add((New-CheckResult -Name "Selected WCH GCC" -Passed $false -Message $_.Exception.Message -Path $resourcesRoot))
     }

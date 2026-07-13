@@ -135,7 +135,29 @@ function Resolve-MounRiverToolchain {
         if (-not (Test-Path -LiteralPath $resolved -PathType Container)) {
             throw "Toolchain path is not a directory: $resolved"
         }
-        return [pscustomobject]@{ family = "Explicit"; label = "Explicit"; path = $resolved }
+        $makeText = Get-Content -LiteralPath $Makefile -Raw -ErrorAction SilentlyContinue
+        $expectedCompiler = if ($makeText -match "arm-none-eabi-gcc") {
+            "arm-none-eabi-gcc.exe"
+        } elseif ($makeText -match "riscv32-wch-elf-gcc") {
+            "riscv32-wch-elf-gcc.exe"
+        } elseif ($makeText -match "riscv-wch-elf-gcc") {
+            "riscv-wch-elf-gcc.exe"
+        } elseif ($makeText -match "riscv-none-embed-gcc") {
+            "riscv-none-embed-gcc.exe"
+        } else {
+            $null
+        }
+        $compiler = if ($expectedCompiler) {
+            $candidate = Join-Path $resolved $expectedCompiler
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidate } else { $null }
+        } else {
+            Get-ChildItem -LiteralPath $resolved -File -Filter "*gcc.exe" -ErrorAction SilentlyContinue |
+                Select-Object -First 1 -ExpandProperty FullName
+        }
+        if (-not $compiler) {
+            throw "No matching GCC executable found in explicit toolchain path: $resolved"
+        }
+        return [pscustomobject]@{ family = "Explicit"; label = "Explicit"; path = $resolved; compilerPath = $compiler }
     }
 
     $makeText = Get-Content -LiteralPath $Makefile -Raw -ErrorAction SilentlyContinue
@@ -151,6 +173,16 @@ function Resolve-MounRiverToolchain {
         "Unknown"
     }
 
+    $compilerNames = @(if ($family -eq "Arm") {
+        "arm-none-eabi-gcc.exe"
+    } elseif ($makeText -match "riscv32-wch-elf-gcc") {
+        "riscv32-wch-elf-gcc.exe"
+    } elseif ($makeText -match "riscv-wch-elf-gcc") {
+        "riscv-wch-elf-gcc.exe"
+    } elseif ($makeText -match "riscv-none-embed-gcc") {
+        "riscv-none-embed-gcc.exe"
+    })
+
     $relativePaths = if ($family -eq "Arm") {
         @("components\WCH\Toolchain\arm-none-eabi-gcc\bin")
     } elseif ($projectText -match '\$\{WCH:Toolchain:GCC15\}') {
@@ -159,6 +191,18 @@ function Resolve-MounRiverToolchain {
         @("components\WCH\Toolchain\RISC-V Embedded GCC12\bin")
     } elseif ($projectText -match '\$\{WCH:Toolchain:GCC8\}') {
         @("components\WCH\Toolchain\RISC-V Embedded GCC\bin")
+    } elseif ($makeText -match "riscv32-wch-elf-gcc") {
+        @(
+            "components\WCH\Toolchain\RISC-V Embedded GCC15\bin",
+            "components\WCH\Toolchain\RISC-V Embedded GCC12\bin",
+            "components\WCH\Toolchain\RISC-V Embedded GCC\bin"
+        )
+    } elseif ($makeText -match "riscv-wch-elf-gcc") {
+        @(
+            "components\WCH\Toolchain\RISC-V Embedded GCC12\bin",
+            "components\WCH\Toolchain\RISC-V Embedded GCC\bin",
+            "components\WCH\Toolchain\RISC-V Embedded GCC15\bin"
+        )
     } elseif ($family -eq "RiscV") {
         @(
             "components\WCH\Toolchain\RISC-V Embedded GCC\bin",
@@ -177,10 +221,19 @@ function Resolve-MounRiverToolchain {
     foreach ($relativePath in $relativePaths) {
         $candidate = Join-Path $ResourcesRoot $relativePath
         if (Test-Path -LiteralPath $candidate -PathType Container) {
+            $compiler = if ($compilerNames.Count -gt 0) {
+                $compilerNames | ForEach-Object { Join-Path $candidate $_ } |
+                    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+                    Select-Object -First 1
+            } else {
+                Get-ChildItem -LiteralPath $candidate -File -Filter "*gcc.exe" -ErrorAction SilentlyContinue |
+                    Select-Object -First 1 -ExpandProperty FullName
+            }
+            if (-not $compiler) { continue }
             $label = Split-Path -Leaf (Split-Path -Parent $candidate)
-            return [pscustomobject]@{ family = $family; label = $label; path = $candidate }
+            return [pscustomobject]@{ family = $family; label = $label; path = $candidate; compilerPath = $compiler }
         }
     }
 
-    return [pscustomobject]@{ family = $family; label = "Not found"; path = $null }
+    return [pscustomobject]@{ family = $family; label = "Not found"; path = $null; compilerPath = $null }
 }

@@ -82,7 +82,7 @@ Parameters:
 - `-Jobs`: passed to `make -j`.
 - `-Makefile`: explicit Makefile path when multiple build folders exist. Automatic discovery prefers the nearest `obj\makefile` and rejects ambiguous recursive matches.
 - `-ToolchainPath`: explicit toolchain `bin` directory. By default, select GCC8, GCC12, or GCC15 from the nearest `.wvproj` metadata, or select ARM from the Makefile/project metadata.
-- `-ExtraMakeArgs`: additional arguments passed through to make.
+- `-ExtraMakeArgs`: additional make options, variable assignments, or explicit targets. Options and assignments keep the default `all`; an explicit target replaces it.
 - `-SkipPrerequisiteCheck`: bypass the automatic environment check when needed.
 - `-VerboseOutput`: print resolved tool paths before building.
 
