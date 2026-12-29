@@ -119,3 +119,7 @@ Build and rebuild default to the aggregate `all` target. Make options and variab
 ```powershell
 & "$env:USERPROFILE\.codex\skills\mounriver-build\scripts\Invoke-MounRiverBuild.ps1" -ProjectPath "C:\path\to\project" -ExtraMakeArgs all
 ```
+
+## License
+
+Licensed under the **MIT + No Capture License (MITNC-1.1)** (`SPDX-License-Identifier: LicenseRef-MITNC-1.1`, source-available — see [LICENSE](LICENSE)). Commercial use, modification, and redistribution are permitted for non-Excluded Parties.
